@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="tl" width="880" height="194" viewBox="0 0 880 194" role="img" aria-label="Timeline of the video: parts to watch and skip under the replay curve">
+<style>
+.tl text{font:12px ui-monospace,SFMono-Regular,Consolas,monospace;fill:#1f2328}
+.tl .dim{fill:#656d76}
+.tl .area{fill:#1f2328;fill-opacity:.07}
+.tl .line{fill:none;stroke:#1f2328;stroke-width:1.5;stroke-linejoin:round}
+.tl .axis{stroke:#656d76;stroke-opacity:.45}
+.tl .track{fill:#656d76;fill-opacity:.15}
+.tl .watch{fill:#1a7f37} .tl .maybe{fill:#bf8700} .tl .skip{fill:#cf222e}
+.tl .ad{fill:#656d76;fill-opacity:.55}
+@media (prefers-color-scheme:dark){
+.tl text{fill:#e6edf3} .tl .dim{fill:#8d96a0}
+.tl .area{fill:#e6edf3;fill-opacity:.09} .tl .line{stroke:#e6edf3}
+.tl .watch{fill:#3fb950} .tl .maybe{fill:#d29922} .tl .skip{fill:#ff7b72}}
+</style>
+<polygon class="area" points="12.3,120 12.3,90.3 21.0,102.7 29.6,110.1 38.2,110.8 46.9,105.2 55.5,95.1 64.2,99.2 72.8,102.4 81.4,101.6 90.1,100.2 98.7,103.1 107.4,94.4 116.0,99.0 124.6,106.7 133.3,97.9 141.9,89.5 150.6,80.2 159.2,80.4 167.8,75.2 176.5,71.3 185.1,81.2 193.8,89.9 202.4,94.8 211.0,95.3 219.7,93.6 228.3,98.2 237.0,103.2 245.6,102.4 254.2,102.7 262.9,103.4 271.5,104.1 280.2,101.6 288.8,96.1 297.4,95.0 306.1,100.0 314.7,103.8 323.4,106.4 332.0,106.7 340.6,104.4 349.3,101.1 357.9,101.6 366.6,101.9 375.2,100.6 383.8,95.9 392.5,82.4 401.1,66.6 409.8,45.6 418.4,39.4 427.0,34.7 435.7,34.0 444.3,40.2 453.0,50.2 461.6,53.4 470.2,55.5 478.9,55.9 487.5,53.5 496.2,49.4 504.8,50.0 513.4,50.8 522.1,56.4 530.7,64.5 539.4,66.2 548.0,58.6 556.6,88.9 565.3,91.8 573.9,92.7 582.6,93.9 591.2,94.6 599.8,96.1 608.5,92.3 617.1,90.9 625.8,76.5 634.4,72.1 643.0,65.8 651.7,69.1 660.3,79.0 669.0,84.9 677.6,90.9 686.2,85.9 694.9,75.4 703.5,87.4 712.2,73.7 720.8,74.0 729.4,99.5 738.1,103.2 746.7,105.1 755.4,109.0 764.0,107.8 772.6,95.7 781.3,99.3 789.9,99.1 798.6,83.2 807.2,87.8 815.8,93.3 824.5,93.5 833.1,100.4 841.8,106.8 850.4,108.9 859.0,115.1 867.7,120.0 867.7,120"/>
+<polyline class="line" points="12.3,90.3 21.0,102.7 29.6,110.1 38.2,110.8 46.9,105.2 55.5,95.1 64.2,99.2 72.8,102.4 81.4,101.6 90.1,100.2 98.7,103.1 107.4,94.4 116.0,99.0 124.6,106.7 133.3,97.9 141.9,89.5 150.6,80.2 159.2,80.4 167.8,75.2 176.5,71.3 185.1,81.2 193.8,89.9 202.4,94.8 211.0,95.3 219.7,93.6 228.3,98.2 237.0,103.2 245.6,102.4 254.2,102.7 262.9,103.4 271.5,104.1 280.2,101.6 288.8,96.1 297.4,95.0 306.1,100.0 314.7,103.8 323.4,106.4 332.0,106.7 340.6,104.4 349.3,101.1 357.9,101.6 366.6,101.9 375.2,100.6 383.8,95.9 392.5,82.4 401.1,66.6 409.8,45.6 418.4,39.4 427.0,34.7 435.7,34.0 444.3,40.2 453.0,50.2 461.6,53.4 470.2,55.5 478.9,55.9 487.5,53.5 496.2,49.4 504.8,50.0 513.4,50.8 522.1,56.4 530.7,64.5 539.4,66.2 548.0,58.6 556.6,88.9 565.3,91.8 573.9,92.7 582.6,93.9 591.2,94.6 599.8,96.1 608.5,92.3 617.1,90.9 625.8,76.5 634.4,72.1 643.0,65.8 651.7,69.1 660.3,79.0 669.0,84.9 677.6,90.9 686.2,85.9 694.9,75.4 703.5,87.4 712.2,73.7 720.8,74.0 729.4,99.5 738.1,103.2 746.7,105.1 755.4,109.0 764.0,107.8 772.6,95.7 781.3,99.3 789.9,99.1 798.6,83.2 807.2,87.8 815.8,93.3 824.5,93.5 833.1,100.4 841.8,106.8 850.4,108.9 859.0,115.1 867.7,120.0"/>
+<circle class="line" cx="435.7" cy="34.0" r="3.5"/>
+<a href="https://youtu.be/aircAruvnKk?t=548"><text x="435.7" y="18" text-anchor="middle">9:08 most replayed</text></a>
+<line class="axis" x1="8" x2="872" y1="120" y2="120"/>
+<rect class="track" x="8" y="128" width="864" height="14"/>
+<a href="https://youtu.be/aircAruvnKk?t=0"><rect class="watch" x="8.0" y="128" width="399.6" height="14"><title>watch 0:00-8:38 neurons, layers and why layers might help</title></rect></a>
+<a href="https://youtu.be/aircAruvnKk?t=518"><rect class="watch" x="407.6" y="128" width="135.8" height="14"><title>watch 8:38-11:34 weights and bias, the core of it</title></rect></a>
+<a href="https://youtu.be/aircAruvnKk?t=694"><rect class="watch" x="543.4" y="128" width="226.0" height="14"><title>watch 11:34-16:27 parameter count, matrix notation, recap</title></rect></a>
+<a href="https://youtu.be/aircAruvnKk?t=1023"><rect class="maybe" x="797.2" y="128" width="63.3" height="14"><title>maybe 17:03-18:25 why ReLU replaced sigmoid</title></rect></a>
+<a href="https://youtu.be/aircAruvnKk?t=987"><rect class="skip" x="769.4" y="128" width="27.8" height="14"><title>skip 16:27-17:03 subscribe and Patreon</title></rect></a>
+<rect class="ad" x="8.0" y="144" width="3.2" height="3"><title>viewer-marked intro 0:00-0:04</title></rect>
+<rect class="ad" x="769.4" y="144" width="28.1" height="3"><title>viewer-marked interaction 16:27-17:03</title></rect>
+<rect class="ad" x="861.1" y="144" width="10.9" height="3"><title>viewer-marked sponsor 18:25-18:53</title></rect>
+<line class="axis" x1="59.7" x2="59.7" y1="123" y2="128"><title>1:07 Series preview</title></line>
+<line class="axis" x1="133.0" x2="133.0" y1="123" y2="128"><title>2:42 What are neurons?</title></line>
+<line class="axis" x1="173.9" x2="173.9" y1="123" y2="128"><title>3:35 Introducing layers</title></line>
+<line class="axis" x1="263.3" x2="263.3" y1="123" y2="128"><title>5:31 Why layers?</title></line>
+<line class="axis" x1="407.6" x2="407.6" y1="123" y2="128"><title>8:38 Edge detection example</title></line>
+<line class="axis" x1="543.4" x2="543.4" y1="123" y2="128"><title>11:34 Counting weights and biases</title></line>
+<line class="axis" x1="586.6" x2="586.6" y1="123" y2="128"><title>12:30 How learning relates</title></line>
+<line class="axis" x1="629.8" x2="629.8" y1="123" y2="128"><title>13:26 Notation and linear algebra</title></line>
+<line class="axis" x1="715.4" x2="715.4" y1="123" y2="128"><title>15:17 Recap</title></line>
+<line class="axis" x1="769.4" x2="769.4" y1="123" y2="128"><title>16:27 Some final words</title></line>
+<line class="axis" x1="797.2" x2="797.2" y1="123" y2="128"><title>17:03 ReLU vs Sigmoid</title></line>
+<text class="dim" x="8.0" y="164" text-anchor="start">0:00</text>
+<text class="dim" x="224.0" y="164" text-anchor="middle">4:40</text>
+<text class="dim" x="440.0" y="164" text-anchor="middle">9:20</text>
+<text class="dim" x="656.0" y="164" text-anchor="middle">14:00</text>
+<text class="dim" x="872.0" y="164" text-anchor="end">18:40</text>
+<rect class="watch" x="8" y="176" width="10" height="10"/>
+<text class="dim" x="23" y="185">watch</text>
+<rect class="maybe" x="88" y="176" width="10" height="10"/>
+<text class="dim" x="103" y="185">maybe</text>
+<rect class="skip" x="168" y="176" width="10" height="10"/>
+<text class="dim" x="183" y="185">skip</text>
+<rect class="ad" x="248" y="180" width="10" height="3"/>
+<text class="dim" x="263" y="185">sponsor, intro or filler marked by viewers</text>
+</svg>
