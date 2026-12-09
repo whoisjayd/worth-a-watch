@@ -37,14 +37,19 @@ PAGE_CSS = """
 --watch:#3fb950;--skim:#d29922;--skip:#ff7b72}}
 body{margin:0 auto;max-width:880px;padding:32px 20px 64px;background:var(--bg);color:var(--text);
 font:16px/1.6 system-ui,-apple-system,Segoe UI,sans-serif}
-a{color:inherit} h1{font-size:22px;line-height:1.35;margin:0 0 4px} h2{font-size:15px;margin:32px 0 8px}
+a{color:inherit;text-underline-offset:3px} a:hover{text-decoration-thickness:2px}
+a:focus-visible,summary:focus-visible{outline:2px solid var(--text);outline-offset:2px;border-radius:4px}
+h1{font-size:22px;font-weight:600;line-height:1.35;margin:0 0 4px} h2{font-size:15px;font-weight:600;margin:32px 0 8px}
 .dim{color:var(--dim);font-size:14px}
 .verdict{border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);padding:16px 0;margin:20px 0}
-.verdict b{font-size:28px;margin-right:12px}
+.verdict{font-variant-numeric:tabular-nums}
+.verdict b{font-size:28px;font-weight:600;margin-right:12px}
 .WATCH b{color:var(--watch)} .SKIM b{color:var(--skim)} .SKIP b{color:var(--skip)}
-.verdict p{margin:6px 0 0;font-size:18px}
+.verdict p{margin:8px 0 0;font-size:18px}
+.chips{margin:10px 0 0;display:flex;gap:8px;flex-wrap:wrap}
+.chips span{border:1px solid var(--rule);border-radius:12px;padding:4px 12px;font-size:13px;line-height:16px;color:var(--dim)}
 table{border-collapse:collapse;width:100%}
-td{padding:5px 12px 5px 0;border-bottom:1px solid var(--rule);vertical-align:top}
+td{padding:8px 12px 8px 0;font-variant-numeric:tabular-nums;border-bottom:1px solid var(--rule);vertical-align:top}
 td.k{white-space:nowrap;color:var(--dim);width:1%} td.t{white-space:nowrap;width:1%;font-variant-numeric:tabular-nums}
 svg{width:100%;min-width:640px;height:auto;display:block} figure{margin:0} .chart{overflow-x:auto} figcaption{color:var(--dim);font-size:13px}
 img{width:100%;height:auto;display:block;margin:4px 0 0}
@@ -95,7 +100,7 @@ def check_verdict(raw, duration):
     if not isinstance(heads_up, list):
         raise ReportError('"heads_up" must be a list of sentences')
     clean["heads_up"] = [str(h) for h in heads_up]
-    for key in ("viewers", "good_for", "not_for", "confidence", "goal"):
+    for key in ("viewers", "good_for", "not_for", "confidence", "goal", "ai_content", "audio"):
         clean[key] = str(raw.get(key) or "").strip()
     return clean
 
@@ -193,6 +198,53 @@ def timeline_svg(data, verdict):
             % (width, height, width, height, alt, TIMELINE_CSS, "\n".join(parts)))
 
 
+def span_text(items):
+    return ", ".join("%s-%s%s" % (clock(a), clock(b), " (%s)" % n if n else "") for a, b, n in items)
+
+
+def verdict_md(data, verdict):
+    """The verdict as plain Markdown, in the same layout the skill asks the agent to answer with."""
+    url = "https://youtu.be/" + data["id"]
+    lines = ["# %s" % data["title"], "", "%s, %s, %s" % (data.get("channel", ""), clock(data["duration"]), url), "",
+             "**%s** %g/10: %s" % (verdict["verdict"], verdict["score"], verdict["summary"])]
+    if time_line(data, verdict):
+        lines.append(time_line(data, verdict))
+    if verdict["goal"]:
+        lines.append("Judged for: %s" % verdict["goal"])
+    lines.append("")
+    for band, label in (("watch", "Watch"), ("maybe", "Maybe"), ("skip", "Skip")):
+        if verdict[band]:
+            lines.append("- **%s:** %s" % (label, span_text(verdict[band])))
+    if verdict["heads_up"]:
+        lines += ["", "**Before you follow along**"] + ["- %s" % h for h in verdict["heads_up"]]
+    if verdict["reasons"]:
+        lines += ["", "**Why**"] + ["- %s" % r for r in verdict["reasons"]]
+    ai, sound = data.get("ai"), data.get("audio")
+    extras = [("AI-made", verdict["ai_content"] or (ai["level"] if ai else "")),
+              ("Audio", verdict["audio"] or ("%s %s/10" % (sound["quality"], sound["score"]) if sound else "")),
+              ("Viewers say", verdict["viewers"]), ("Good for", verdict["good_for"]),
+              ("Not for", verdict["not_for"]), ("Confidence", verdict["confidence"])]
+    lines.append("")
+    lines += ["**%s:** %s" % (k, v) for k, v in extras if v]
+    text = "\n".join(lines)
+    while "\n\n\n" in text:
+        text = text.replace("\n\n\n", "\n\n")
+    return text + "\n"
+
+
+def badges(data):
+    """Short chips for the machine findings, shown beside the verdict."""
+    chips = []
+    ai, sound = data.get("ai"), data.get("audio")
+    if ai:
+        chips.append("AI-made: %s" % ai["level"].lower())
+    if sound:
+        chips.append("Audio: %s" % sound["quality"].lower())
+    if data.get("paid_promotion"):
+        chips.append("Paid promotion")
+    return chips
+
+
 def facts_rows(data):
     rows = [("Channel", data.get("channel") or "unknown"), ("Length", clock(data["duration"]))]
     if data.get("published"):
@@ -252,8 +304,10 @@ def page_html(data, verdict, folder):
         head("%s: %s" % (verdict["verdict"], data["title"])),
         '<h1><a href="%s">%s</a></h1>' % (url, esc(data["title"])),
         '<div class="dim">%s, %s</div>' % (esc(data.get("channel", "")), clock(data["duration"])),
-        '<div class="verdict %s"><b>%s</b>%g/10<p>%s</p>%s%s</div>'
+        '<div class="verdict %s"><b>%s</b>%g/10<p>%s</p>%s%s%s</div>'
         % (verdict["verdict"], verdict["verdict"], verdict["score"], esc(verdict["summary"]),
+           '<div class="chips">%s</div>' % "".join("<span>%s</span>" % esc(c) for c in badges(data))
+           if badges(data) else "",
            '<div class="dim">%s</div>' % time_line(data, verdict) if time_line(data, verdict) else "",
            '<div class="dim">Judged for: %s</div>' % esc(verdict["goal"]) if verdict["goal"] else ""),
     ]
@@ -276,10 +330,33 @@ def page_html(data, verdict, folder):
                    % "".join("<li>%s</li>" % esc(h) for h in verdict["heads_up"]))
     if verdict["reasons"]:
         out.append("<h2>Why</h2><ul>%s</ul>" % "".join("<li>%s</li>" % esc(r) for r in verdict["reasons"]))
+    ai, sound = data.get("ai"), data.get("audio")
+    if verdict["ai_content"] or ai:
+        items = ["<li>%s</li>" % esc(e) for e in (ai or {}).get("evidence", [])]
+        head_text = "AI-made or mass-produced"
+        if ai:
+            head_text += ": %s" % ai["level"].lower()
+        out.append("<h2>%s</h2>%s<ul>%s</ul>" % (esc(head_text),
+                   "<p>%s</p>" % esc(verdict["ai_content"]) if verdict["ai_content"] else "", "".join(items)))
+    if verdict["audio"] or sound:
+        items = ["<li>%s</li>" % esc(f) for f in (sound or {}).get("findings", [])]
+        voice = (sound or {}).get("voice")
+        if voice:
+            items.append("<li>Voice: %s%s</li>" % (esc(voice["label"].lower()),
+                         esc(" (%s)" % "; ".join(voice["signals"])) if voice["signals"] else ""))
+        head_text = "Soundtrack"
+        if sound:
+            head_text += ": %s, %s/10" % (sound["quality"].lower(), sound["score"])
+        out.append("<h2>%s</h2>%s%s<ul>%s</ul>" % (
+            esc(head_text), "<p>%s</p>" % esc(verdict["audio"]) if verdict["audio"] else "",
+            '<p class="dim">%s</p>' % esc(sound["measured"]) if sound and sound.get("measured") else "", "".join(items)))
     for key, heading in (("viewers", "What viewers say"), ("good_for", "Good for"),
                          ("not_for", "Not for"), ("confidence", "Confidence")):
         if verdict[key]:
             out.append("<h2>%s</h2><p>%s</p>" % (heading, esc(verdict[key])))
+    if data.get("injection_attempts"):
+        out.append("<h2>Warning</h2><p>%d text(s) in this video's page addressed an AI reader. They were "
+                   "flagged and not followed.</p>" % int(data["injection_attempts"]))
     if data.get("gaps"):
         out.append("<h2>Missing evidence</h2><ul>%s</ul>" % "".join("<li>%s</li>" % esc(g) for g in data["gaps"]))
 

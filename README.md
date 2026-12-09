@@ -12,7 +12,7 @@ Then give your agent a link:
 is this worth watching? https://youtu.be/aircAruvnKk
 ```
 
-It needs Python 3.8 or newer and an agent that can run commands. There are no packages to install and no API key. If you have `ffmpeg`, it can also pull single frames.
+It needs Python 3.8 or newer and an agent that can run commands. There are no packages to install and no API key. If you have `ffmpeg`, it can also pull single frames and check the soundtrack.
 
 ## What you get back
 
@@ -52,6 +52,9 @@ If you say why you are watching ("I need to deploy this today", "I have five min
 - **Frames.** YouTube's storyboard images, so nothing is downloaded. They show whether there is a real demo on screen.
 - **Numbers.** Likes, most replayed moments, how the video did against the channel's other uploads.
 - **Money.** Declared paid promotion, and sponsor or affiliate lines in the description.
+- **Soundtrack.** Loudness, clipping, background noise, dead air and pauses, measured with ffmpeg, plus `audio --save` to export the audio (m4a, 16 kHz wav for speech-to-text, mp3).
+- **Voice.** Whether the voice sounds natural or synthetic, from pause lengths, digital silence between words and flat delivery. A heuristic that catches text-to-speech engines, not good voice clones.
+- **AI-made or not.** YouTube's "made with AI" label, stock script phrases, an unnaturally even voice, a channel posting many long videos a week, comments calling it AI. Reported as weight, not proof.
 - **Crowd data.** Estimated dislikes, sponsor segments and less clickbaity titles, from SponsorBlock, DeArrow and Return YouTube Dislike.
 
 ## Using the script yourself
@@ -68,12 +71,19 @@ python waw.py transcript URL --sample 10
 python waw.py comments URL --grep "broke|outdated" --replies 10
 python waw.py comments URL --sort new
 python waw.py frames URL --at 4:10,9:30
+python waw.py audio URL
+python waw.py audio URL --save speech.wav --start 0:00 --end 5:00
+python waw.py audio URL --clips 3
 python waw.py search docker tutorial --max-length 20:00 --order views
 python waw.py list @3blue1brown --min-views 100000
 python waw.py doctor
 ```
 
 `python waw.py <command> --help` lists the rest of the filters, including `--json` output.
+
+## Untrusted text
+
+Titles, descriptions, transcripts and comments come from strangers. The script strips hidden characters, defangs links, fences that text in delimiters it cannot predict and flags comments that talk to an AI reader. The skill tells the agent to treat all of it as evidence only. Nothing can make this airtight, so keep an eye on what your agent does.
 
 ## Where it falls short
 

@@ -143,6 +143,27 @@ def host_allowed(url, hosts=ALLOWED_HOSTS):
     return parts.scheme == "https" and any(host == h or host.endswith("." + h) for h in hosts)
 
 
+AI_LABEL = re.compile(
+    r"altered or synthetic|synthetically generated|made with ai|ai[- ]generated|content credentials|c2pa", re.I)
+
+
+def ai_disclosure(*blobs, limit=3):
+    """Visible strings in the page data that look like YouTube's 'made with AI' label."""
+    found = []
+    stack = list(blobs)
+    while stack and len(found) < limit:
+        node = stack.pop()
+        if isinstance(node, dict):
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+        elif isinstance(node, str) and len(node) < 220 and AI_LABEL.search(node):
+            text = " ".join(node.split())
+            if text not in found:
+                found.append(text)
+    return found
+
+
 def embedded_json(html, marker):
     match = re.search(marker + r"(?=\{)", html)
     if not match:
@@ -557,6 +578,7 @@ class Client:
             "is_live": bool(details.get("isLive") or details.get("isUpcoming") or broadcast.get("isLiveNow")),
             "unplayable": "" if status.get("status", "OK") == "OK" else (status.get("reason") or status["status"]),
             "paid_promotion": bool(player.get("paidContentOverlay")),
+            "ai_labels": ai_disclosure(data, player.get("microformat", {})),
             "description": description,
             "chapters": parse_chapters(data, description),
             "heatmap": parse_heatmap(data),
@@ -709,3 +731,75 @@ class Client:
             return None
         best = max(usable, key=lambda f: f.get("height", 0))
         return best["url"], CLIENTS["ANDROID"]["agent"], best.get("height", 0)
+
+    def download(self, stream, path, chunk=256 * 1024, workers=8):
+        """Save an audio-only stream using small closed byte ranges; googlevideo refuses open or large ones."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        def part(start, end):
+            return self.fetch(stream["url"], headers={"User-Agent": stream["agent"],
+                                                      "Range": "bytes=%d-%d" % (start, end)}, hosts=("googlevideo.com",))
+
+        size = parse_count(urllib.parse.parse_qs(urllib.parse.urlsplit(stream["url"]).query).get("clen", [""])[0])
+        with open(path, "wb") as out:
+            if size:
+                spans = [(a, min(a + chunk, size) - 1) for a in range(0, size, chunk)]
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    for body in pool.map(lambda span: part(*span), spans):
+                        out.write(body)
+                return
+            offset = 0
+            while True:  # size unknown: read until a short or refused range
+                try:
+                    body = part(offset, offset + chunk - 1)
+                except YouTubeError:
+                    if offset:
+                        return
+                    raise
+                out.write(body)
+                offset += len(body)
+                if len(body) < chunk:
+                    return
+
+    def readable(self, url, agent):
+        """True if the CDN serves this URL past its first 256 KiB; many URLs 403 beyond that."""
+        size = parse_count(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).get("clen", [""])[0]) or 0
+        if 0 < size <= 262144:
+            return True
+        offset = min(524288, max(size - 2048, 0) // 2) if size else 524288
+        try:
+            self.fetch(url, headers={"User-Agent": agent, "Range": "bytes=%d-%d" % (offset, offset + 1023)},
+                       hosts=("googlevideo.com",), retries=1)
+            return True
+        except YouTubeError:
+            return False
+
+    def audio_stream(self, vid):
+        """-> {url, agent, mime, bitrate, audio_only} for reading the soundtrack, or None.
+
+        The combined audio+video file is tried first: ffmpeg can read it from any position, which
+        is not true of the audio-only files (googlevideo refuses them past the first 256 KiB from
+        many addresses). An audio-only file is the fallback, saved with small closed ranges.
+        """
+        found = self.stream(vid)
+        if found:
+            return {"url": found[0], "agent": found[1], "audio_only": False, "mime": "video/mp4", "bitrate": 0}
+        if not self.visitor:  # ANDROID_VR answers LOGIN_REQUIRED without a visitor id
+            try:
+                self.page("/watch?v=" + vid)
+            except YouTubeError:
+                pass
+        for name in ("ANDROID_VR", "ANDROID"):
+            try:
+                response = self.player(vid, name)
+            except (YouTubeError, ValueError):
+                continue
+            formats = response.get("streamingData", {}).get("adaptiveFormats", [])
+            audio = [f for f in formats if f.get("url") and str(f.get("mimeType", "")).startswith("audio/mp4")
+                     and f.get("audioTrack", {}).get("audioIsDefault", True)]  # not a dubbed track
+            audio.sort(key=lambda f: f.get("bitrate", 0))
+            for pick in audio[:2]:
+                if self.readable(pick["url"], CLIENTS[name]["agent"]):
+                    return {"url": pick["url"], "agent": CLIENTS[name]["agent"], "audio_only": True,
+                            "mime": "audio/mp4", "bitrate": int(pick.get("bitrate", 0))}
+        return None

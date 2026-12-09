@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.0
+
+- `audio --clips N` saves short speech clips for an audio-capable model or a voice-fake detector
+- Voice check: natural, unclear or synthetic-leaning from pause regularity, digital silence between words, missing breaths and flat loudness; feeds the AI-made verdict
+
+- AI-content check: YouTube's "made with AI" label, stock script phrases, speech pace, upload cadence, comments and tags, reported as LIKELY, POSSIBLE or UNLIKELY with the evidence
+- Soundtrack verdict (CLEAN, OK, ROUGH) from loudness, clipping, noise, silence and pauses, measured with ffmpeg on windows spread across the video
+- `audio` command: measure the soundtrack, or save it as m4a, 16 kHz mono wav or mp3, optionally a time range
+- Provisional first-take score from the numbers alone, for the agent to confirm or overrule
+- `analyze` fetches everything concurrently
+- Prompt-injection hardening: hidden characters removed, links defanged, stranger-written text fenced in per-run delimiters, comments aimed at AI readers flagged and counted
+- Report page shows the AI and soundtrack findings; verdict file accepts `ai_content` and `audio`
+
 ## 1.0.0
 
 First release.

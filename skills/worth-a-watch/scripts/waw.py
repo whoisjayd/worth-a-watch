@@ -15,11 +15,20 @@ import subprocess
 import sys
 import tempfile
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import audio as soundtrack  # noqa: E402
+from insight import (  # noqa: E402
+    ai_content,
+    fence,
+    injection_hits,
+    provisional,
+    sanitize,
+)
 from report import (  # noqa: E402
     ReportError,
     check_verdict,
@@ -27,6 +36,7 @@ from report import (  # noqa: E402
     page_html,
     time_line,
     timeline_svg,
+    verdict_md,
 )
 from youtube import (  # noqa: E402
     Client,
@@ -49,8 +59,7 @@ TIMESTAMP = re.compile(r"\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b")
 
 
 def one_line(text, limit):
-    text = " ".join((text or "").split())
-    return text if len(text) <= limit else text[: limit - 1] + "…"
+    return sanitize(text, limit)
 
 
 def number(value):
@@ -87,7 +96,7 @@ def transcript_text(segments, block=30):
             start, words = None, []
         if start is None:
             start = begin
-        words.append(text)
+        words.append(sanitize(text))
     if words:
         lines.append("[%s] %s" % (clock(start), " ".join(words)))
     return "\n".join(lines) + "\n"
@@ -137,7 +146,8 @@ def format_comment(comment, indent=""):
         comment["published"],
         "".join(" " + t for t in tags),
     )
-    lines = [head + " " + one_line(comment["text"], 400)]
+    flag = "[ADDRESSES AN AI READER, NOT FOLLOWED] " if injection_hits(comment["text"]) else ""
+    lines = [head + " " + flag + one_line(comment["text"], 400)]
     for reply in comment.get("thread", []):
         lines.append(format_comment(reply, indent + "  "))
     return "\n".join(lines)
@@ -301,6 +311,29 @@ def save_sheets(client, video, folder, count):
     return saved
 
 
+def attempt(action, *params):
+    """Run one evidence-gathering step. -> (result, None) or (None, why it failed)."""
+    try:
+        return action(*params), None
+    except (YouTubeError, soundtrack.AudioError, ValueError, KeyError, TypeError, AttributeError, OSError) as error:
+        return None, str(error) or type(error).__name__
+
+
+def measure_audio(client, video, folder):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise soundtrack.AudioError("ffmpeg is not installed, so the soundtrack was not measured")
+    stream = client.audio_stream(video["id"])
+    if not stream:
+        raise soundtrack.AudioError("YouTube offered no readable audio stream just now")
+    stream = soundtrack.fetch_local(client, stream, folder)
+    try:
+        return soundtrack.measure(ffmpeg, stream, video["duration"])
+    finally:
+        if stream.get("path"):
+            Path(stream["path"]).unlink()
+
+
 def analyze_one(client, target, args):
     video = client.video(target)
     folder = output_dir(args.out, video["id"])
@@ -310,20 +343,30 @@ def analyze_one(client, target, args):
     if video["unplayable"]:
         gaps.append("YouTube says this video cannot be played: %s" % video["unplayable"])
 
-    community = {}
-    if not args.no_community:
-        community = client.community(video["id"])
-        gaps.extend(community["errors"])
+    # Everything below is independent network work, so it runs side by side.
+    want_audio = not args.no_audio and video["duration"] and not video["is_live"]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        jobs = {
+            "community": None if args.no_community else pool.submit(attempt, client.community, video["id"]),
+            "channel": pool.submit(attempt, client.channel_videos, video["channel_id"]) if video["channel_id"] else None,
+            "transcript": pool.submit(attempt, client.transcript, video, args.lang),
+            "top": pool.submit(attempt, client.comments, video, args.comments, "top", args.replies),
+            "newest": pool.submit(attempt, client.comments, video, args.newest, "new") if args.newest else None,
+            "sheets": pool.submit(attempt, save_sheets, client, video, folder, args.sheets),
+            "audio": pool.submit(attempt, measure_audio, client, video, folder) if want_audio else None,
+        }
+        done = {name: job.result() if job else (None, None) for name, job in jobs.items()}
 
-    try:
-        channel = client.channel_videos(video["channel_id"]) if video["channel_id"] else []
-    except YouTubeError as error:
-        channel, _ = [], gaps.append("Channel baseline unavailable: %s" % error)
+    community, failure = done["community"]
+    community = community or {}
+    gaps.extend(community.get("errors", []))
+    channel, failure = done["channel"]
+    if failure:
+        gaps.append("Channel baseline unavailable: %s" % failure)
+    channel = channel or []
 
-    try:
-        segments, track = client.transcript(video, args.lang)
-    except YouTubeError as error:
-        segments, track = [], str(error)
+    found, failure = done["transcript"]
+    segments, track = found if found else ([], failure)
     transcript_file = folder / "transcript.txt"
     if segments:
         transcript_file.write_text(transcript_text(segments), encoding="utf-8")
@@ -332,22 +375,39 @@ def analyze_one(client, target, args):
         if transcript_file.exists():
             transcript_file.unlink()
 
-    top, newest, total = [], [], None
-    try:
-        top, total = client.comments(video, args.comments, "top", args.replies)
-        if args.newest:
-            newest, _ = client.comments(video, args.newest, "new")
-    except (YouTubeError, ValueError) as error:
-        gaps.append("Comments: %s" % error)
+    found, failure = done["top"]
+    top, total = found if found else ([], None)
+    if failure:
+        gaps.append("Comments: %s" % failure)
+    found, failure = done["newest"]
+    newest = found[0] if found else []
+    if failure and not done["top"][1]:
+        gaps.append("Newest comments: %s" % failure)
 
-    try:
-        sheets = save_sheets(client, video, folder, args.sheets)
-    except YouTubeError as error:
-        sheets, _ = [], gaps.append("Storyboard frames failed: %s" % error)
-    if not sheets and args.sheets:
+    sheets, failure = done["sheets"]
+    sheets = sheets or []
+    if failure:
+        gaps.append("Storyboard frames failed: %s" % failure)
+    elif not sheets and args.sheets:
         gaps.append("No storyboard frames available.")
 
-    report = ["# %s" % video["title"], "", video["url"], "", UNTRUSTED, "## Facts", ""]
+    stats, failure = done["audio"]
+    if failure:
+        gaps.append("Audio check: %s" % failure)
+    music = soundtrack.music_share(segments, video["duration"])
+    heard = soundtrack.verdict(stats, music) if stats else None
+    ai = ai_content(video, segments, top + newest, channel, stats, music)
+    first_take = provisional(video, community, top + newest, ai, heard["quality"] if heard else None)
+    attempts = sum(1 for c in top + newest if injection_hits(c["text"]))
+    attempts += sum(1 for text in (video["description"], video["title"]) if injection_hits(text))
+
+    report = ["# %s" % sanitize(video["title"]), "", video["url"], "", UNTRUSTED]
+    if attempts:
+        report += ["> WARNING: %d comment(s) or description/title strings address an AI reader. They are marked "
+                   "below and were not followed. That is itself a red flag about the video or its audience." % attempts, ""]
+    report += ["## First take from the numbers (provisional; you judge the content)", "",
+               "- %s %.1f/10: %s" % (first_take["verdict"], first_take["score"], "; ".join(first_take["basis"])), "",
+               "## Facts", ""]
     report.append("- Length: %s | Category: %s" % (
         clock(video["duration"]) if video["duration"] else "unknown", video["category"] or "unknown"))
     report.extend(signals(video, community, channel))
@@ -363,9 +423,19 @@ def analyze_one(client, target, args):
             report.append("- LONG TRANSCRIPT (%d KB): follow the long-video steps in SKILL.md"
                           % (transcript_file.stat().st_size // 1024))
 
+    report += ["", "## AI-made or mass-produced? %s (weight %.1f; signals are not proof)" % (ai["level"], ai["points"]), ""]
+    report += ["- %s" % line for line in ai["evidence"]] or ["- no signs found in what could be checked"]
+    report.append("- " + ai["note"])
+    if heard:
+        report += ["", "## Soundtrack: %s %s/10" % (heard["quality"], heard["score"]), "",
+                   "- Measured: %s" % soundtrack.describe(stats)]
+        report += ["- %s" % line for line in heard["findings"]]
+        report += ["- Voice: %s%s" % (heard["voice"]["label"].lower(),
+                                      " (%s)" % "; ".join(heard["voice"]["signals"]) if heard["voice"]["signals"] else "")]
+
     if video["chapters"]:
         report += ["", "## Chapters", ""]
-        report += ["- %s %s" % (clock(start), title) for start, title in video["chapters"]]
+        report += ["- %s %s" % (clock(start), sanitize(title, 120)) for start, title in video["chapters"]]
     peaks = heatmap_peaks(video["heatmap"], video["duration"])
     if peaks:
         report += ["", "## Most replayed moments (excluding the opening)", ""]
@@ -376,7 +446,7 @@ def analyze_one(client, target, args):
         report += ["", "## Skippable segments marked by viewers", ""]
         report += ["- %s-%s %s" % (clock(s), clock(e), c) for s, e, c in community["segments"]]
 
-    report += ["", "## Description", "", one_line(video["description"], 1500) or "(empty)"]
+    report += ["", "## Description", "", fence("description", one_line(video["description"], 1500) or "(empty)")]
     commercial = disclosures(video["description"])
     if commercial:
         report += ["", "## Commercial interest mentioned in the description", ""]
@@ -387,15 +457,15 @@ def analyze_one(client, target, args):
         report += ["- %s" % link for link in links]
 
     if top:
-        report += ["", "## Top comments (%d of %s)" % (len(top), number(total)), ""]
-        report += [format_comment(c) for c in top]
+        report += ["", "## Top comments (%d of %s)" % (len(top), number(total)), "",
+                   fence("comments", "\n".join(format_comment(c) for c in top))]
     if newest:
-        report += ["", "## Newest comments (check for 'no longer works' / outdated)", ""]
-        report += [format_comment(c) for c in newest]
+        report += ["", "## Newest comments (check for 'no longer works' / outdated)", "",
+                   fence("comments", "\n".join(format_comment(c) for c in newest))]
     mentions = timestamp_mentions(top + newest)
     if mentions:
-        report += ["", "## Comments pointing at a timestamp", ""]
-        report += [format_comment(dict(c, thread=[])) for c in mentions]
+        report += ["", "## Comments pointing at a timestamp", "",
+                   fence("comments", "\n".join(format_comment(dict(c, thread=[])) for c in mentions))]
 
     if sheets:
         board = video["storyboard"]
@@ -422,6 +492,10 @@ def analyze_one(client, target, args):
         segments=community.get("segments", []),
         transcript=track if segments else None,
         sheets=[{"file": path.name, "start": s["start"], "end": s["end"]} for path, s in sheets],
+        ai=ai,
+        audio=dict(heard, measured=soundtrack.describe(stats)) if heard else None,
+        first_take=first_take,
+        injection_attempts=attempts,
         gaps=gaps,
     )
     (folder / "data.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -436,6 +510,10 @@ def analyze_one(client, target, args):
             comment_count=total,
             most_replayed=peaks,
             community={k: v for k, v in community.items() if k != "errors"},
+            ai_content=ai,
+            audio=dict(heard, measured=soundtrack.describe(stats)) if heard else None,
+            first_take=first_take,
+            injection_attempts=attempts,
             files={
                 "report": str(report_file),
                 "transcript": str(transcript_file) if segments else None,
@@ -448,6 +526,12 @@ def analyze_one(client, target, args):
     length = clock(video["duration"]) if video["duration"] else "length unknown"
     print("%s (%s) %s" % (video["title"], length, video["url"]))
     print("  report:     %s (%d KB)" % (report_file, report_file.stat().st_size // 1024 + 1))
+    print("  first take: %s %.1f/10 (provisional)" % (first_take["verdict"], first_take["score"]))
+    print("  AI-made:    %s" % ai["level"])
+    if heard:
+        print("  audio:      %s %s/10, voice %s" % (heard["quality"], heard["score"], heard["voice"]["label"].lower()))
+    if attempts:
+        print("  WARNING:    %d text(s) address an AI reader; they are flagged and were not followed" % attempts)
     if segments:
         print("  transcript: %s (%d KB, %s)" % (transcript_file, transcript_file.stat().st_size // 1024 + 1, track))
     for path, _ in sheets:
@@ -525,7 +609,7 @@ def cmd_transcript(client, args):
         print("saved %s (%s)" % (args.save, track))
     else:
         if args.format == "txt":  # a header would corrupt SRT and JSON
-            print("# %s | %s\n%s" % (video["title"], track, UNTRUSTED))
+            print("# %s | %s\n%s" % (sanitize(video["title"]), track, UNTRUSTED))
         print(body)
     return 0
 
@@ -615,6 +699,79 @@ def cmd_frames(client, args):
     return 0
 
 
+def pick_clips(segments, duration, count, seconds=20):
+    """Start times of `count` clips of `seconds`, one per slice of the video, each where the most is said."""
+    if count < 1 or duration <= seconds:
+        return [0.0] if duration else []
+    slice_length = duration / float(count)
+    starts = []
+    for index in range(count):
+        low, high = index * slice_length, min((index + 1) * slice_length, duration) - seconds
+        high = max(high, low)
+        best, best_words = low, -1
+        step = max(seconds / 2.0, 1.0)
+        moment = low
+        while moment <= high + 0.001:
+            words = sum(len(t.split()) for b, _, t in segments if moment <= b < moment + seconds
+                        and not t.strip().startswith(("[", "♪")))
+            if words > best_words:
+                best, best_words = moment, words
+            moment += step
+        starts.append(round(best, 1))
+    return starts
+
+
+def cmd_audio(client, args):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise YouTubeError("this command needs ffmpeg; install it and try again")
+    video = client.video(args.video)
+    stream = client.audio_stream(video["id"])
+    if not stream:
+        raise YouTubeError("YouTube offered no readable audio stream just now; wait a minute and retry")
+    folder = output_dir(args.out, video["id"])
+    stream = soundtrack.fetch_local(client, stream, folder)
+    try:
+        if args.clips:
+            segments = (attempt(client.transcript, video)[0] or ([], ""))[0]
+            starts = pick_clips(segments, video["duration"], args.clips, args.clip_seconds)
+            names = [folder / ("voice_%02d_%s.wav" % (i, stamp(t))) for i, t in enumerate(starts, 1)]
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                jobs = [pool.submit(attempt, soundtrack.extract, ffmpeg, stream, name, "wav", t, t + args.clip_seconds)
+                        for name, t in zip(names, starts)]
+                for name, t, job in zip(names, starts, jobs):
+                    path, failure = job.result()
+                    print("%s-%s: %s" % (clock(t), clock(t + args.clip_seconds), path or "failed (%s)" % failure))
+            print("16 kHz mono WAV clips of speech. Give them to an audio-capable model or a voice-fake detector; "
+                  "report its verdict as evidence from that tool, not as your own.")
+            return 0
+        if args.save:
+            fmt = args.format or Path(args.save).suffix.lstrip(".").lower() or "m4a"
+            start = seconds_of(args.start) if args.start else None
+            end = seconds_of(args.end) if args.end else None
+            path = soundtrack.extract(ffmpeg, stream, args.save, fmt, start, end)
+            print("saved %s (%s, %d KB)" % (path, fmt, path.stat().st_size // 1024 + 1))
+            if fmt == "wav":
+                print("16 kHz mono WAV: ready for a speech-to-text tool when a video has no captions")
+            return 0
+        stats = soundtrack.measure(ffmpeg, stream, video["duration"])
+        segments, _ = attempt(client.transcript, video) or (None, None)
+        music = soundtrack.music_share(segments[0], video["duration"]) if segments else 0.0
+        result = soundtrack.verdict(stats, music)
+        if args.json:
+            emit({"video": video["id"], "stats": stats, "music_share": music, "verdict": result})
+            return 0
+        print("%s %s/10: %s" % (result["quality"], result["score"], soundtrack.describe(stats)))
+        for line in result["findings"]:
+            print("- " + line)
+        print("- Voice: %s%s" % (result["voice"]["label"].lower(),
+                                 " (%s)" % "; ".join(result["voice"]["signals"]) if result["voice"]["signals"] else ""))
+        return 0
+    finally:
+        if stream.get("path") and Path(stream["path"]).exists():
+            Path(stream["path"]).unlink()
+
+
 def cmd_report(client, args):
     vid = video_id(args.video)
     folder = output_dir(args.out, vid)
@@ -634,6 +791,8 @@ def cmd_report(client, args):
     page = folder / "verdict.html"
     page.write_text(page_html(data, verdict, folder), encoding="utf-8")
     print("report:   %s" % page.resolve())
+    (folder / "verdict.md").write_text(verdict_md(data, verdict), encoding="utf-8")
+    print("markdown: %s" % (folder / "verdict.md").resolve())
     graphic = timeline_svg(data, verdict)
     if graphic:
         (folder / "timeline.svg").write_text(graphic, encoding="utf-8")
@@ -687,7 +846,7 @@ def cmd_doctor(client, args):
         check("replay curve", lambda: video["heatmap"], "layout may have changed")
         check("storyboard frames", lambda: video["storyboard"], "layout may have changed")
         check("search", lambda: client.search("neural network", 3), "listing layout may have changed")
-        check("video stream", lambda: client.stream(sample), "frames fall back to storyboards")
+        check("video stream", lambda: client.stream(sample), "frames and the soundtrack check need it")
         check("community data", lambda: not client.community(sample)["errors"], "third-party service down")
     results.append(("ffmpeg (optional)", bool(shutil.which("ffmpeg")), "install for single frames"))
     optional = ("video stream", "ffmpeg", "community")
@@ -747,6 +906,7 @@ def build_parser():
     p.add_argument("--replies", type=int, default=5, help="reply threads to expand (default 5)")
     p.add_argument("--sheets", type=int, default=6, help="frame sheets to save (default 6, 0 for none)")
     p.add_argument("--no-community", action="store_true", help="skip dislike/SponsorBlock/DeArrow lookups")
+    p.add_argument("--no-audio", action="store_true", help="skip the soundtrack measurements")
     p.add_argument("--out", help="output folder (default: system temp)")
     p.add_argument("--json", action="store_true", help="machine-readable summary")
     p.set_defaults(run=cmd_analyze)
@@ -797,6 +957,18 @@ def build_parser():
     p.add_argument("--json", action="store_true")
     p.set_defaults(run=cmd_comments)
 
+    p = commands.add_parser("audio", help="measure the soundtrack, or save the audio to a file")
+    p.add_argument("video")
+    p.add_argument("--save", help="write the audio here (m4a, wav or mp3) instead of measuring it")
+    p.add_argument("--format", choices=soundtrack.FORMATS, help="default: the file's extension")
+    p.add_argument("--clips", type=int, help="save this many short speech clips for a voice-fake detector or an audio model")
+    p.add_argument("--clip-seconds", type=int, default=20, help="length of each clip (default 20)")
+    p.add_argument("--start", help="e.g. 2:30 (with --save)")
+    p.add_argument("--end", help="e.g. 4:00 (with --save)")
+    p.add_argument("--out", help="folder for temporary files")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(run=cmd_audio)
+
     p = commands.add_parser("frames", help="look at the picture")
     p.add_argument("video")
     p.add_argument("--at", help="times to grab, e.g. 1:30,4:05 (sharper if ffmpeg exists)")
@@ -825,7 +997,7 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         return args.run(Client(cookie_file=args.cookies), args)
-    except (YouTubeError, ReportError) as error:
+    except (YouTubeError, ReportError, soundtrack.AudioError) as error:
         print("error: %s" % error, file=sys.stderr)
         return 1
     except ValueError as error:
